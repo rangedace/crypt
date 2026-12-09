@@ -1,0 +1,33 @@
+[package]
+name = "crypt"
+version = "1.0.0"
+edition = "2024"
+license = "MIT"
+description = "Password-based streaming file encryption"
+publish = false
+
+[dependencies]
+aead-stream = { version = "0.6", features = ["alloc"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+anyhow = "1"
+argon2 = { version = "0.6", default-features = false, features = ["zeroize"] }
+clap = { version = "4.6", features = ["derive"] }
+ctrlc = { version = "3.5", features = ["termination"] }
+getrandom = { version = "0.4", features = ["std"] }
+indicatif = "0.18"
+rpassword = "7.5"
+tempfile = "3.27"
+zeroize = "1.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Keep the real production KDF affordable in the debug test suite.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
