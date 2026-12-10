@@ -28,6 +28,16 @@ Nonce indices are unique within each file. Across files, safety depends on fresh
 
 The format carries file contents only. Names, timestamps, permissions and filesystem-specific streams are outside the format. Plaintext length and KDF settings are visible in the header.
 
+## Compatibility vector
+
+The ASCII password `format-v1-test`, salt `000102030405060708090a0b0c0d0e0f` and nonce prefix `10111213141516` give the key `e6bdeef1b2b129c8c9f05be61d82e5f9352fbc14deab99cfc780743877a22506`. The five ASCII plaintext bytes `Crypt` produce the following complete v1 file in hex. The CLI integration suite checks this vector against an independent Node.js/OpenSSL calculation.
+
+```text
+4352595054454e4301010100000001000300000001000000
+000102030405060708090a0b0c0d0e0f10111213141516
+0500000000000000a17c524994f76451d845ab8e1b518cf7674f04f741
+```
+
 ## References
 
 - [RustCrypto AEAD-STREAM](https://docs.rs/aead-stream/0.6.0/aead_stream/)

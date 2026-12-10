@@ -1,6 +1,11 @@
+#![deny(unsafe_code)]
+
 mod files;
 mod format;
 mod password;
+#[cfg(windows)]
+#[allow(unsafe_code)] // CreateFileW takes the initial security descriptor.
+mod windows_output;
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -40,8 +45,26 @@ struct Args {
     quiet: bool,
 }
 
-fn run(args: Args) -> Result<()> {
-    if args.password.is_some() {
+fn run() -> Result<()> {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, setrlimit};
+        setrlimit(
+            Resource::Core,
+            Rlimit {
+                current: Some(0),
+                maximum: Some(0),
+            },
+        )
+        .context("Cannot disable core files")?;
+    }
+    #[cfg(target_os = "linux")]
+    rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+        .context("Cannot disable process dumps")?;
+
+    let args = Args::parse();
+    let password = args.password.map(|s| password::Secret::new(s.into_bytes()));
+    if password.is_some() {
         eprintln!(
             "Warning: --password may expose the password in process arguments and shell history."
         );
@@ -59,11 +82,20 @@ fn run(args: Args) -> Result<()> {
             args.file.display()
         );
     }
-    let pwd = password::obtain(args.password, args.password_stdin, args.decrypt)?;
+    let pwd = password::obtain(password, args.password_stdin, args.decrypt)?;
+    if !args.decrypt && std::str::from_utf8(&pwd).map_or(pwd.len(), |s| s.chars().count()) < 12 {
+        eprintln!(
+            "Warning: short password. Use a long, unique passphrase to resist offline guessing."
+        );
+    }
     let cancelled = Arc::new(AtomicBool::new(false));
     let flag = cancelled.clone();
-    ctrlc::set_handler(move || flag.store(true, std::sync::atomic::Ordering::Relaxed))
-        .context("Cannot install interrupt handler")?;
+    ctrlc::set_handler(move || {
+        if flag.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            std::process::exit(130);
+        }
+    })
+    .context("Cannot install interrupt handler")?;
     let bar = if args.quiet {
         ProgressBar::hidden()
     } else {
@@ -99,7 +131,7 @@ fn run(args: Args) -> Result<()> {
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("Error: {e:#}");

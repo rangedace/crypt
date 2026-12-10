@@ -72,3 +72,29 @@ impl Header {
         self.bytes[40..47].try_into().unwrap()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_file_size_at_format_boundaries_without_deriving_a_key() {
+        for (length, records) in [
+            (0, 1),
+            (1, 1),
+            (CHUNK as u64 - 1, 1),
+            (CHUNK as u64, 1),
+            (CHUNK as u64 + 1, 2),
+            (MAX_SIZE, 65_536),
+        ] {
+            let header = Header::fresh(length).unwrap();
+            let size = HEADER_SIZE as u64 + length + records * TAG as u64;
+            assert!(Header::parse(header.bytes, size).is_ok());
+            assert!(Header::parse(header.bytes, size - 1).is_err());
+            assert!(Header::parse(header.bytes, size + 1).is_err());
+        }
+        let mut bytes = Header::fresh(0).unwrap().bytes;
+        bytes[47..].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(Header::parse(bytes, u64::MAX).is_err());
+    }
+}

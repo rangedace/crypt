@@ -4,7 +4,14 @@ Crypt encrypts a single file with a password and can restore its contents on Win
 
 ## First use
 
-Place `crypt.exe` in a directory of your choice. In PowerShell, compare the following hash with the entry for `crypt.exe` in the release's `SHA256SUMS.txt`.
+For releases built with the attestation workflow, verify the downloaded archive before extracting it. Set `$tag` to the tag you intended to download. The GitHub CLI checks the archive against the project's release workflow and tag.
+
+```powershell
+$tag = Read-Host "Release tag (including v)"
+gh attestation verify ".\crypt-$tag-x86_64-pc-windows-msvc.tar.gz" --repo rangedace/crypt --signer-workflow rangedace/crypt/.github/workflows/release.yml --source-ref "refs/tags/$tag"
+```
+
+After verification succeeds, extract the archive and place `crypt.exe` in a directory of your choice. To check the extracted binary, compare the following hash with its entry in `SHA256SUMS.txt`.
 
 ```powershell
 Get-FileHash .\crypt.exe -Algorithm SHA256
@@ -33,7 +40,7 @@ If `test.png` is absent, `.\crypt.exe -d -f test.png.enc` restores that name. Fo
 | `-o, --output <OUTPUT>` | Create this new file in an existing directory. |
 | `-p, --password <PASSWORD>` | Supply the password as a process argument. Emits a warning. |
 | `--password-stdin` | Read one password line from a pipe or redirected standard input. |
-| `-q, --quiet` | Suppress progress and success output. Errors, prompts and the argument warning remain visible. |
+| `-q, --quiet` | Suppress progress and success output. Errors, prompts and password warnings remain visible. |
 | `-h, --help` | Print help. |
 | `-V, --version` | Print the version. |
 
@@ -49,7 +56,9 @@ Process arguments can be inspected and shells may save literal passwords in hist
 Get-Secret -Name CryptPassword -AsPlainText | .\crypt.exe -q -f test.png --password-stdin
 ```
 
-The two noninteractive password options are mutually exclusive and require no confirmation. Stdin accepts 1–4096 password bytes, removes a terminating LF or CRLF and preserves spaces. Use UTF-8 without a BOM to match interactive Unicode passwords. Encoding settings on the producing shell can change those bytes. The interactive and argument forms also limit passwords to 4096 UTF-8 bytes.
+The two noninteractive password options are mutually exclusive and require no confirmation. Stdin strips one leading UTF-8 BOM and a terminating LF or CRLF. It preserves spaces and accepts 1–4096 password bytes after stripping. Use UTF-8 to match interactive input. All modes preserve the original Unicode spelling, including combining marks. Encryption warns for passwords shorter than 12 characters (12 bytes for non-UTF-8 input).
+
+**Recovering an older file.** Crypt 1.0.0 included a leading BOM from stdin in the password. If that affected your file, send two consecutive UTF-8 BOMs (`EF BB BF EF BB BF`) before the original password on stdin. The reader strips the first and passes the second to the key derivation.
 
 Progress appears on an interactive terminal. The summary reports total processing time from key derivation through publication and average throughput in plaintext MiB/s. Status and errors go to stderr. Success exits with code 0. Automation should treat any nonzero code as failure.
 
@@ -65,28 +74,25 @@ The byte layout, nonce construction and record boundaries are specified in the [
 
 ## Build and test
 
-Install current stable Rust with rustup. Windows source builds need the x64 MSVC linker and Windows SDK, available through the Visual Studio C++ Build Tools. The Windows release links the C runtime statically. Linux and macOS builds use their native toolchains.
+Install rustup. The repository's `rust-toolchain.toml` selects Rust 1.100.1, rustfmt and Clippy. Windows MSVC builds need the x64 linker and Windows SDK from the Visual Studio C++ Build Tools. The Windows release links the C runtime statically and enables Control Flow Guard. Linux and macOS builds use their native toolchains.
 
 ```sh
-rustup update stable
-rustup default stable
-rustup component add rustfmt clippy
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all
-cargo install cargo-audit --locked
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo test --locked --all
+cargo install cargo-audit --version 0.23.0 --locked
 cargo audit
-cargo build --release --locked
+python scripts/build-release.py "$(rustc --print host-tuple)"
 ```
 
 On Windows, build the release for the explicit target:
 
 ```powershell
 rustup target add x86_64-pc-windows-msvc
-cargo build --release --locked --target x86_64-pc-windows-msvc
+python scripts/build-release.py x86_64-pc-windows-msvc
 .\target\x86_64-pc-windows-msvc\release\crypt.exe --version
 ```
 
 The lockfile records the dependency versions. Building and auditing require access to crates and advisory data unless already provisioned. The installed CLI has no network or telemetry functionality.
 
-CI formats, lints, tests and builds on all three platforms, and checks the lockfile against RustSec advisories. Pushing a version tag matching the package version (for example `v1.0.0`) builds per-platform tarballs with the executable, MIT license and a binary SHA-256 manifest. Each Actions artifact also contains the archive's SHA-256 checksum. Download the artifacts from the workflow run to attach them to a manual GitHub release.
+CI formats, lints, tests and builds on all three platforms. The release builder uses Python 3 to remap source paths and check the binary. Dependencies are checked on pushes, pull requests, every Monday and before packaging a release. A tag matching the package version builds per-platform archives with the executable, MIT license and a binary SHA-256 manifest. A separate job signs the provenance of the archives. Once the full workflow succeeds, attach the original archives and their SHA-256 files to the manual GitHub release.

@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "crypt"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "aead-stream",
  "aes-gcm",
@@ -277,7 +277,9 @@ dependencies = [
  "indicatif",
  "libc",
  "rpassword",
+ "rustix",
  "tempfile",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

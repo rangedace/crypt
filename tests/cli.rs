@@ -40,7 +40,7 @@ fn failure(out: Output, expected: &str) {
 
 #[test]
 fn round_trips_empty_exact_chunk_and_large_unicode_file() {
-    for size in [0, MIB, 16 * MIB + 37] {
+    for size in [0, MIB - 1, MIB, MIB + 1, 2 * MIB, 16 * MIB + 37] {
         let d = tempdir().unwrap();
         let dir = d.path();
         let name = "été 空 🎵.bin";
@@ -50,7 +50,7 @@ fn round_trips_empty_exact_chunk_and_large_unicode_file() {
         let out = run(
             dir,
             &["-q", "--password-stdin", "-f", name],
-            b" example \r\n",
+            b"\xef\xbb\xbf example password \r\n",
         );
         assert!(
             out.stderr.is_empty(),
@@ -68,11 +68,94 @@ fn round_trips_empty_exact_chunk_and_large_unicode_file() {
         success(run(
             &decrypt_dir,
             &["--password-stdin", "-d", "-f", enc],
-            b" example \n",
+            b" example password \n",
         ));
         assert_eq!(fs::read(decrypt_dir.join(name)).unwrap(), data);
         assert_eq!(fs::read(dir.join(name)).unwrap(), data);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(decrypt_dir.join(name))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o077,
+                0
+            );
+        }
     }
+}
+
+#[test]
+fn decrypts_independent_v1_reference() {
+    // Argon2id and AES-GCM computed independently with Node.js / OpenSSL.
+    let vector = concat!(
+        "4352595054454e4301010100000001000300000001000000",
+        "000102030405060708090a0b0c0d0e0f10111213141516",
+        "0500000000000000a17c524994f76451d845ab8e1b518cf7674f04f741"
+    );
+    let bytes: Vec<_> = (0..vector.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&vector[i..i + 2], 16).unwrap())
+        .collect();
+    let d = tempdir().unwrap();
+    fs::write(d.path().join("vector.enc"), bytes).unwrap();
+    success(run(
+        d.path(),
+        &["-qdf", "vector.enc", "--password-stdin"],
+        b"format-v1-test\n",
+    ));
+    assert_eq!(fs::read(d.path().join("vector")).unwrap(), b"Crypt");
+    #[cfg(windows)]
+    {
+        let output = Command::new("powershell.exe")
+            .current_dir(d.path())
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-Acl -LiteralPath 'vector').GetSecurityDescriptorSddlForm('Access')",
+            ])
+            .output()
+            .unwrap();
+        let acl = String::from_utf8_lossy(&output.stdout);
+        assert!(acl.trim() == "D:P(A;;FA;;;OW)(A;;FA;;;SY)", "{acl}");
+        success(output);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn interrupt_after_handler_installation_cancels_the_cli() {
+    use rustix::process::{Pid, Signal, kill_process};
+    use std::io::{BufRead, BufReader};
+    let d = tempdir().unwrap();
+    fs::File::create(d.path().join("input"))
+        .unwrap()
+        .set_len(64 * MIB as u64)
+        .unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_crypt"))
+        .current_dir(d.path())
+        .args(["-f", "input", "--password-stdin"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"signal test password\n")
+        .unwrap();
+    let mut lines = BufReader::new(child.stderr.take().unwrap())
+        .lines()
+        .map(Result::unwrap);
+    assert!(lines.any(|s| s == "Encrypting..."));
+    kill_process(Pid::from_child(&child), Signal::INT).unwrap();
+    assert!(lines.any(|s| s.contains("interrupted")));
+    assert!(!child.wait().unwrap().success());
+    assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
 }
 
 #[test]
@@ -153,6 +236,15 @@ fn destinations_and_missing_inputs_are_protected() {
     );
     assert_eq!(fs::read(dir.join("a")).unwrap(), b"keep");
     assert_eq!(fs::read(dir.join("a.enc")).unwrap(), b"keep output");
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("missing-target", dir.join("link")).unwrap();
+        failure(
+            run(dir, &["-f", "a", "-o", "link", "--password-stdin"], b""),
+            "already exists",
+        );
+        assert!(!dir.join("missing-target").exists());
+    }
 }
 
 #[test]
@@ -161,25 +253,20 @@ fn password_argument_warns_and_encryption_is_randomized() {
     let dir = d.path();
     fs::write(dir.join("f"), b"payload").unwrap();
     for file in ["one", "two"] {
-        let out = run(
-            dir,
-            &["-q", "-f", "f", "-p", "example-only", "-o", file],
-            b"",
-        );
+        let out = run(dir, &["-q", "-f", "f", "-p", "demo-only", "-o", file], b"");
         let msg = String::from_utf8_lossy(&out.stderr);
         assert!(msg.contains("process arguments") && msg.contains("shell history"));
-        assert!(!msg.contains("example-only"));
+        assert!(msg.contains("short password"));
+        assert!(!msg.contains("demo-only"));
         success(out);
     }
     let a = fs::read(dir.join("one")).unwrap();
     let b = fs::read(dir.join("two")).unwrap();
     assert_ne!(&a[24..40], &b[24..40]);
     assert_ne!(&a[40..47], &b[40..47]);
-    success(run(
-        dir,
-        &["-df", "two", "-o", "result", "-p", "example-only"],
-        b"",
-    ));
+    let restored = run(dir, &["-df", "two", "-o", "result", "-p", "demo-only"], b"");
+    assert!(!String::from_utf8_lossy(&restored.stderr).contains("short password"));
+    success(restored);
     assert_eq!(fs::read(dir.join("result")).unwrap(), b"payload");
     failure(
         run(

@@ -93,10 +93,19 @@ pub fn process(
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temp = Builder::new()
-        .prefix(".crypt-")
-        .tempfile_in(dir)
-        .context("Cannot create temporary output")?;
+    #[cfg(unix)]
+    let parent = File::open(dir).context("Cannot open output directory for sync")?;
+    let mut builder = Builder::new();
+    builder.prefix(".crypt-");
+    #[cfg(windows)]
+    let temp = if decrypt {
+        builder.make_in(dir.canonicalize()?, crate::windows_output::create_private)
+    } else {
+        builder.tempfile_in(dir)
+    };
+    #[cfg(not(windows))]
+    let temp = builder.tempfile_in(dir);
+    let mut temp = temp.context("Cannot create temporary output")?;
     if !decrypt {
         temp.write_all(&header.bytes)?;
     } else {
@@ -138,6 +147,13 @@ pub fn process(
     temp.persist_noclobber(output)
         .map_err(|e| e.error)
         .with_context(|| format!("Cannot publish {} without overwriting", output.display()))?;
+    #[cfg(unix)]
+    parent.sync_all().with_context(|| {
+        format!(
+            "Published {}, but could not sync the output directory",
+            output.display()
+        )
+    })?;
     Ok(header.length)
 }
 
