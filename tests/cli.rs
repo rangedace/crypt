@@ -115,13 +115,15 @@ fn decrypts_independent_v1_reference() {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "(Get-Acl -LiteralPath 'vector').GetSecurityDescriptorSddlForm('Access')",
+                "$ErrorActionPreference = 'Stop'; \
+                 $path = [IO.Path]::Combine([Environment]::CurrentDirectory, 'vector'); \
+                 [IO.File]::GetAccessControl($path, 'Access').GetSecurityDescriptorSddlForm('Access')",
             ])
             .output()
             .unwrap();
-        let acl = String::from_utf8_lossy(&output.stdout);
-        assert!(acl.trim() == "D:P(A;;FA;;;OW)(A;;FA;;;SY)", "{acl}");
+        let acl = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         success(output);
+        assert_eq!(acl, "D:P(A;;FA;;;OW)(A;;FA;;;SY)");
     }
 }
 
