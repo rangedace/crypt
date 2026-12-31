@@ -15,7 +15,7 @@ clap = { version = "4.6", features = ["derive"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 getrandom = { version = "0.4", features = ["std"] }
 indicatif = "0.18"
-rpassword = "7.5"
+rpassword = "8.0"
 tempfile = "3.27"
 zeroize = "1.9"
 
